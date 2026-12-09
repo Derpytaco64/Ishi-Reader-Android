@@ -155,6 +155,7 @@ public data class HtmlDecorationTemplate(
                         padding-bottom: ${padding.top + padding.bottom}px;
                         border-radius: ${cornerRadius}px;
                         box-sizing: border-box;
+                        z-index: -1 !important;
                     }
                     """
             )

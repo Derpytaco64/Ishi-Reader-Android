@@ -36,6 +36,15 @@ class LibraryRepository(
     private val _isOffline = MutableStateFlow(false)
     val isOffline: StateFlow<Boolean> = _isOffline.asStateFlow()
 
+    /** Local-only snapshot (in-memory if a fetch has already completed this session, otherwise
+     *  straight from Room) -- no network round-trip, so callers can paint the library/downloaded
+     *  books right away on app open and only show a loading state for [fetchBooks]'s server check
+     *  if there's genuinely nothing cached yet (this device's very first launch). Empty rather than
+     *  throwing if nothing's ever been cached. */
+    suspend fun cachedBooksSnapshot(): List<Book> = withContext(Dispatchers.IO) {
+        cachedBooks.ifEmpty { readLocalCache() }
+    }
+
     suspend fun fetchBooks(): ApiResult<List<Book>> = withContext(Dispatchers.IO) {
         try {
             val response = network.api.books()

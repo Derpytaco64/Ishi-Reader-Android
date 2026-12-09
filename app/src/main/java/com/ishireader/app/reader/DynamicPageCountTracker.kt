@@ -35,7 +35,13 @@ data class DynamicPageCountState(
     /** Same keys as [resourceStartPages] -- how many dynamic pages each resource itself spans,
      *  used to place a locator's within-resource progression onto a specific page (see
      *  [dynamicPageForLocator]) rather than just the resource's first page. */
-    val resourcePageCounts: Map<String, Int> = emptyMap()
+    val resourcePageCounts: Map<String, Int> = emptyMap(),
+    /** 1-based page number within the current chapter/resource alone, and that resource's own
+     *  page span -- for the PositionDisplayMode.CHAPTER_PAGE_PERCENT footer variant. Null under
+     *  the same conditions [currentPage]/[totalPages] are (still loading, or no current resource
+     *  yet). */
+    val currentChapterPage: Int? = null,
+    val currentChapterTotalPages: Int? = null
 )
 
 /** Mirrors the website's findExactPageForLocator: places [locator] on a specific dynamic page
@@ -167,12 +173,15 @@ class DynamicPageCountTracker(private val publication: Publication) : EpubNaviga
         }
 
         val currentResourceStart = currentHref?.let { resourceStartPages[it] }?.minus(1)
+        val currentChapterTotalPages = currentHref?.let { resourcePageCounts[it] }
         _state.value = DynamicPageCountState(
             isLoading = false,
             currentPage = currentResourceStart?.let { it + currentPageIndex + 1 },
             totalPages = totalPages,
             resourceStartPages = resourceStartPages,
-            resourcePageCounts = resourcePageCounts
+            resourcePageCounts = resourcePageCounts,
+            currentChapterPage = currentHref?.let { currentPageIndex + 1 },
+            currentChapterTotalPages = currentChapterTotalPages
         )
     }
 }

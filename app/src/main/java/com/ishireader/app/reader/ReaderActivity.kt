@@ -949,7 +949,9 @@ class ReaderActivity : FragmentActivity() {
                 // falling back to the coarse position -- there's no meaningful number to show yet.
                 // Percent-only mode doesn't need a page count at all, so it's unaffected.
                 val pageCountLoading = dynamicPageCount?.isLoading == true && currentLocator != null &&
-                    (settings.positionDisplayMode == PositionDisplayMode.PAGE || settings.positionDisplayMode == PositionDisplayMode.PAGE_PERCENT)
+                    (settings.positionDisplayMode == PositionDisplayMode.PAGE ||
+                        settings.positionDisplayMode == PositionDisplayMode.PAGE_PERCENT ||
+                        settings.positionDisplayMode == PositionDisplayMode.CHAPTER_PAGE_PERCENT)
                 val positionText = if (pageCountLoading) {
                     null
                 } else {
@@ -2144,6 +2146,18 @@ private fun positionDisplayText(
             when {
                 pageText != null && percentText != null -> "$pageText ($percentText)"
                 pageText != null -> pageText
+                percentText != null -> percentText
+                else -> null
+            }
+        }
+        PositionDisplayMode.CHAPTER_PAGE_PERCENT -> {
+            val chapterPage = dynamicPageCount?.currentChapterPage
+            val chapterTotal = dynamicPageCount?.currentChapterTotalPages
+            val chapterPageText = if (chapterPage != null && chapterTotal != null) "$chapterPage of $chapterTotal" else null
+            val percentText = totalProgression?.let { formatPercent(it) }
+            when {
+                chapterPageText != null && percentText != null -> "$chapterPageText ($percentText)"
+                chapterPageText != null -> chapterPageText
                 percentText != null -> percentText
                 else -> null
             }

@@ -64,6 +64,14 @@ class HomeViewModel(
     fun refresh() {
         _uiState.value = _uiState.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
+            // CLAUDE-ADDED: Paint whatever's already cached locally right away, before waiting on
+            // the server -- a returning user's library/downloaded books show immediately instead of
+            // a spinner while a slow/unreachable connection is still being checked. Skipped only on
+            // a genuinely empty cache (this device's very first launch), which keeps the existing
+            // loading-state behavior there.
+            val cached = libraryRepository.cachedBooksSnapshot()
+            if (cached.isNotEmpty()) buildShelves(cached)
+
             when (val result = libraryRepository.fetchBooks()) {
                 is ApiResult.Success -> buildShelves(result.data)
                 is ApiResult.Failure -> _uiState.value = _uiState.value.copy(isLoading = false, error = result.message)

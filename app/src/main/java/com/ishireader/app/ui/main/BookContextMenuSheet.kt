@@ -32,12 +32,13 @@ fun BookContextMenuSheet(
     isDownloaded: Boolean,
     onDismiss: () -> Unit,
     onGoToSeries: () -> Unit,
-    onExportNotes: () -> Unit,
+    onExportAnnotations: () -> Unit,
     onToggleShelf: (CustomShelf) -> Unit,
     onCreateShelf: () -> Unit,
     onRemoveFromContinueReading: () -> Unit,
     onDownloadBook: () -> Unit,
-    onDeleteDownload: () -> Unit
+    onDeleteDownload: () -> Unit,
+    onSelect: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(bottom = 24.dp)) {
@@ -53,12 +54,16 @@ fun BookContextMenuSheet(
             if (book.series != null) {
                 MenuRow("Go to Series") { onGoToSeries(); onDismiss() }
             }
-            MenuRow("Export Notes") { onExportNotes(); onDismiss() }
+            MenuRow("Export Annotations") { onExportAnnotations(); onDismiss() }
             if (isDownloaded) {
                 MenuRow("Delete Downloaded File") { onDeleteDownload(); onDismiss() }
             } else {
                 MenuRow("Download") { onDownloadBook(); onDismiss() }
             }
+            // CLAUDE-ADDED: Entry point into multiselect -- seeds selection with just this book
+            // rather than replacing long-press outright, so a normal long-press still opens this
+            // same per-book menu and multiselect is opt-in from here.
+            MenuRow("Select") { onSelect(); onDismiss() }
 
             Divider()
             Text(

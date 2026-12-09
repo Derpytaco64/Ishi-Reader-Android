@@ -574,6 +574,7 @@ private fun PositionDisplayMode.label(): String = when (this) {
     PositionDisplayMode.PAGE -> "Page"
     PositionDisplayMode.PERCENT -> "Percent"
     PositionDisplayMode.PAGE_PERCENT -> "Page + Percent"
+    PositionDisplayMode.CHAPTER_PAGE_PERCENT -> "Chapter Page + Percent"
 }
 
 private fun PositionDisplayAlignment.label(): String = when (this) {

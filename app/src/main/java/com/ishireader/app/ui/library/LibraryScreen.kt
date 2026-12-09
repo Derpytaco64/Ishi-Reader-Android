@@ -43,7 +43,8 @@ import com.ishireader.app.ui.settings.LocalAppSettings
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onBookClick: (Book) -> Unit,
-    onBookLongClick: (Book) -> Unit
+    onBookLongClick: (Book) -> Unit,
+    isSelected: (Book) -> Boolean = { false }
 ) {
     val state by viewModel.uiState.collectAsState()
     val coverSize = LocalAppSettings.current.coverSize
@@ -147,7 +148,8 @@ fun LibraryScreen(
                                     // reserving the portrait slot here would just band each row
                                     // with empty space. Mixed grids (Home, shelves, search) keep
                                     // the default.
-                                    uniformCoverSlot = state.tab != LibraryTab.AUDIOBOOKS
+                                    uniformCoverSlot = state.tab != LibraryTab.AUDIOBOOKS,
+                                    isSelected = isSelected(book)
                                 )
                             }
                         }

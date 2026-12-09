@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,7 +68,10 @@ private val FanGridColumnWidth = FanCoverWidth * (200f / 110f)
 fun SeriesScreen(
     viewModel: SeriesViewModel,
     onBookClick: (Book) -> Unit,
-    onBookLongClick: (Book) -> Unit
+    onBookLongClick: (Book) -> Unit,
+    onDownloadSeries: (List<Book>) -> Unit = {},
+    seriesDownloadProgress: Pair<Int, Int>? = null,
+    isSelected: (Book) -> Boolean = { false }
 ) {
     val state by viewModel.uiState.collectAsState()
     val coverSize = LocalAppSettings.current.coverSize
@@ -97,6 +102,21 @@ fun SeriesScreen(
                     navigationIcon = {
                         IconButton(onClick = viewModel::clearSelection) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Series")
+                        }
+                    },
+                    actions = {
+                        if (seriesDownloadProgress != null) {
+                            val (completed, total) = seriesDownloadProgress
+                            Text(
+                                text = "$completed/$total",
+                                modifier = Modifier.padding(end = 8.dp),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        } else {
+                            IconButton(onClick = { onDownloadSeries(state.selectedBooks) }) {
+                                Icon(Icons.Filled.Download, contentDescription = "Download series")
+                            }
                         }
                     }
                 )
@@ -168,7 +188,8 @@ fun SeriesScreen(
                                     // grid is never mixed -- same square-cell treatment as Library's
                                     // dedicated Audiobooks tab instead of the default letterboxed
                                     // portrait slot.
-                                    uniformCoverSlot = selectedSlot?.isAudiobook != true
+                                    uniformCoverSlot = selectedSlot?.isAudiobook != true,
+                                    isSelected = isSelected(book)
                                 )
                             }
                         }

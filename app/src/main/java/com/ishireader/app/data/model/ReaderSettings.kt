@@ -60,8 +60,10 @@ enum class ComicReadingDirection { LTR, RTL }
  *  the exact rounding the library screen uses for its progress percentage
  *  (see percentFromLocator); [PAGE_PERCENT] combines both, matching the "8 of 100 (8%)" example
  *  given for it -- a whole-number percent in parentheses, distinct from [PERCENT]'s own
- *  one-decimal format used everywhere else in the app. */
-enum class PositionDisplayMode { NONE, PAGE, PERCENT, PAGE_PERCENT }
+ *  one-decimal format used everywhere else in the app. [CHAPTER_PAGE_PERCENT] shows the current
+ *  page within just the current chapter instead of the whole book, alongside the book-wide
+ *  percent, e.g. "12 of 34 (67%)" where 12/34 is chapter-relative and 67% is the whole book. */
+enum class PositionDisplayMode { NONE, PAGE, PERCENT, PAGE_PERCENT, CHAPTER_PAGE_PERCENT }
 
 enum class PositionDisplayAlignment { LEFT, CENTER, RIGHT }
 

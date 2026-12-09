@@ -8,7 +8,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -52,7 +59,7 @@ private val ProgressBorderWidth = 2.5.dp
 private val MaxCoverDecodeWidth = 360.dp
 
 /** Cover + title, used by the Books/Audiobooks grid and every Home shelf (carousel or wrapping).
- *  [onLongClick] opens the shared book context menu (Go to Series / Export Notes / shelf toggle /
+ *  [onLongClick] opens the shared book context menu (Go to Series / Export Annotations / shelf toggle /
  *  Remove from Continue Reading) where the caller wires it up -- null wherever that doesn't apply
  *  (e.g. the shelf "manage books" picker grid, where a tap already means something else). Dims
  *  itself while offline with no local download, since it can't actually be opened right now --
@@ -68,7 +75,8 @@ fun BookCoverCard(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     uniformCoverSlot: Boolean = true,
-    showProgressBorder: Boolean = true
+    showProgressBorder: Boolean = true,
+    isSelected: Boolean = false
 ) {
     val availability = LocalBookAvailability.current
     // CLAUDE-ADDED: isDownloaded() hits the filesystem (File.listFiles()) -- every visible cover
@@ -154,6 +162,26 @@ fun BookCoverCard(
                         fraction = (borderPercent / 100.0).toFloat(),
                         trackColor = trackColor,
                         progressColor = progressColor
+                    )
+                }
+            }
+            // CLAUDE-ADDED: Multiselect's per-cover indicator -- a small filled checkmark badge in
+            // the top-end corner, same corner convention as a lot of selection UIs (Photos-style
+            // picking), layered over whatever cover/progress-border is already drawn.
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(3.dp)
                     )
                 }
             }

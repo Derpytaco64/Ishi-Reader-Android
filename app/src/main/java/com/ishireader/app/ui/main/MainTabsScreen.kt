@@ -90,14 +90,15 @@ import com.ishireader.app.data.model.Book
 import com.ishireader.app.data.model.PublicUser
 import com.ishireader.app.data.model.UserStats
 import com.ishireader.app.data.model.WeeklyBookTypeStats
-import com.ishireader.app.data.model.buildNotesMarkdown
+import com.ishireader.app.data.model.buildAnnotationsMarkdown
 import com.ishireader.app.data.model.manifestUrl
-import com.ishireader.app.data.model.notesExportFilename
+import com.ishireader.app.data.model.annotationsExportFilename
 import com.ishireader.app.data.repository.DownloadProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import com.ishireader.app.data.network.ApiResult
+import com.ishireader.app.data.network.dataOrNull
 import com.ishireader.app.data.repository.NotesRepository
 import com.ishireader.app.data.repository.StatsRepository
 import com.ishireader.app.ui.common.BookCoverCard
@@ -279,6 +280,27 @@ fun MainTabsScreen(
     }
 
     var contextMenuBook by remember { mutableStateOf<Book?>(null) }
+
+    // CLAUDE-ADDED: Multiselect for bulk download/export, entered via the per-book context menu's
+    // "Select" row (BookContextMenuSheet) rather than replacing long-press outright -- a normal
+    // long-press still opens that same menu. Keyed by book.url (not manifestUrl) to match how the
+    // rest of this screen already identifies a specific Book; keeping the actual Book objects
+    // (not just urls) avoids needing to resolve them back out of whichever grid they were tapped
+    // in. selectionMode is just "is this non-empty" so there's only one source of truth.
+    var selectedBooks by remember { mutableStateOf<Map<String, Book>>(emptyMap()) }
+    val selectionMode = selectedBooks.isNotEmpty()
+
+    fun toggleSelected(book: Book) {
+        selectedBooks = if (book.url in selectedBooks) selectedBooks - book.url else selectedBooks + (book.url to book)
+    }
+
+    val onBookTap: (Book) -> Unit = { book ->
+        if (selectionMode) toggleSelected(book) else guardedOnBookClick(book)
+    }
+    val onBookLongPress: (Book) -> Unit = { book ->
+        if (selectionMode) toggleSelected(book) else contextMenuBook = book
+    }
+
     var pendingExportMarkdown by remember { mutableStateOf<String?>(null) }
     val createNotesDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         val content = pendingExportMarkdown
@@ -292,6 +314,62 @@ fun MainTabsScreen(
         val series = book.series ?: return
         seriesViewModel.selectSeries(seriesKey(series.name, book.isAudiobook))
         scope.launch { pagerState.animateScrollToPage(2) }
+    }
+
+    var batchDownloadProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    /** Shared by the Series screen's "Download series" action and multiselect's bulk Download --
+     *  both just hand this whatever list of books they mean (a whole series, or the current
+     *  selection). Already-downloaded books are skipped rather than re-fetched. */
+    fun downloadBooks(books: List<Book>) {
+        scope.launch {
+            val toDownload = withContext(Dispatchers.IO) {
+                books.filterNot { app.bookDownloadRepository.isDownloaded(it.manifestUrl()) }
+            }
+            if (toDownload.isEmpty()) {
+                Toast.makeText(context, "Already downloaded", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            batchDownloadProgress = 0 to toDownload.size
+            var failures = 0
+            toDownload.forEachIndexed { index, book ->
+                when (val result = app.bookDownloadRepository.download(book.manifestUrl())) {
+                    is ApiResult.Success -> launch { app.libraryMetadataPrefetcher.prefetchOne(book) }
+                    is ApiResult.Failure -> failures++
+                }
+                batchDownloadProgress = (index + 1) to toDownload.size
+            }
+            batchDownloadProgress = null
+
+            val downloaded = toDownload.size - failures
+            if (failures == 0) {
+                Toast.makeText(context, "Downloaded $downloaded book(s)", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Downloaded $downloaded of ${toDownload.size} book(s)", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Multiselect's bulk Export -- one combined markdown document covering every selected book's
+     *  notes/highlights/bookmarks (each book gets its own buildAnnotationsMarkdown section), rather
+     *  than prompting the save-file picker once per book. */
+    fun exportAnnotationsForSelection(books: List<Book>) {
+        scope.launch {
+            val sections = books.map { book ->
+                val notes = notesRepository.getNotes(book.manifestUrl()).dataOrNull().orEmpty()
+                val highlights = app.annotationsRepository.getHighlights(book.manifestUrl()).dataOrNull().orEmpty()
+                val bookmarks = app.annotationsRepository.getBookmarks(book.manifestUrl()).dataOrNull().orEmpty()
+                buildAnnotationsMarkdown(book.title, book.author, notes, highlights, bookmarks)
+            }
+            pendingExportMarkdown = sections.joinToString("\n\n---\n\n")
+            val filename = if (books.size == 1) {
+                annotationsExportFilename(books[0].title)
+            } else {
+                "Annotations - ${books.size} books.md"
+            }
+            createNotesDocument.launch(filename)
+        }
     }
 
     fun downloadBook(book: Book) {
@@ -343,12 +421,15 @@ fun MainTabsScreen(
         }
     }
 
-    fun exportNotes(book: Book) {
+    fun exportAnnotations(book: Book) {
         scope.launch {
-            when (val result = notesRepository.getNotes(book.manifestUrl())) {
+            val notesResult = notesRepository.getNotes(book.manifestUrl())
+            val highlights = app.annotationsRepository.getHighlights(book.manifestUrl()).dataOrNull().orEmpty()
+            val bookmarks = app.annotationsRepository.getBookmarks(book.manifestUrl()).dataOrNull().orEmpty()
+            when (notesResult) {
                 is ApiResult.Success -> {
-                    pendingExportMarkdown = buildNotesMarkdown(book.title, book.author, result.data)
-                    createNotesDocument.launch(notesExportFilename(book.title))
+                    pendingExportMarkdown = buildAnnotationsMarkdown(book.title, book.author, notesResult.data, highlights, bookmarks)
+                    createNotesDocument.launch(annotationsExportFilename(book.title))
                 }
                 // Decorative export action -- a failed fetch just means nothing happens, not worth
                 // its own error UI.
@@ -500,6 +581,41 @@ fun MainTabsScreen(
                 }
             }
 
+            // CLAUDE-ADDED: Multiselect's bulk-action bar -- sits below the normal header, above
+            // whichever grid is currently showing (search results or a tab page), since selection
+            // itself works across any of them and this shouldn't hide the grid the user is still
+            // tapping covers in.
+            if (selectionMode) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${selectedBooks.size} selected",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Row {
+                            TextButton(
+                                enabled = batchDownloadProgress == null,
+                                onClick = { downloadBooks(selectedBooks.values.toList()) }
+                            ) {
+                                Text("Download")
+                            }
+                            TextButton(onClick = { exportAnnotationsForSelection(selectedBooks.values.toList()) }) {
+                                Text("Export")
+                            }
+                            TextButton(onClick = { selectedBooks = emptyMap() }) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                }
+            }
+
             // CLAUDE-ADDED: "Search takes over" pattern, same as the website (StatefulLibrarySearch's
             // own comment) -- a non-empty query replaces the entire tab strip/pager with a flat
             // results grid regardless of which tab was active, rather than filtering within it.
@@ -535,9 +651,10 @@ fun MainTabsScreen(
                             items(searchResults) { book ->
                                 BookCoverCard(
                                     book = book,
-                                    onClick = { guardedOnBookClick(book) },
+                                    onClick = { onBookTap(book) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    onLongClick = { contextMenuBook = book }
+                                    onLongClick = { onBookLongPress(book) },
+                                    isSelected = book.url in selectedBooks
                                 )
                             }
                         }
@@ -558,10 +675,22 @@ fun MainTabsScreen(
                     modifier = Modifier.weight(1f)
                 ) { page ->
                     when (page) {
-                        0 -> HomeScreen(viewModel = homeViewModel, onBookClick = guardedOnBookClick, onBookLongClick = { contextMenuBook = it })
-                        1 -> LibraryScreen(viewModel = libraryViewModel, onBookClick = guardedOnBookClick, onBookLongClick = { contextMenuBook = it })
-                        2 -> SeriesScreen(viewModel = seriesViewModel, onBookClick = guardedOnBookClick, onBookLongClick = { contextMenuBook = it })
-                        else -> ShelvesScreen(viewModel = shelvesViewModel, onBookClick = guardedOnBookClick, onBookLongClick = { contextMenuBook = it })
+                        0 -> HomeScreen(viewModel = homeViewModel, onBookClick = onBookTap, onBookLongClick = onBookLongPress)
+                        1 -> LibraryScreen(
+                            viewModel = libraryViewModel,
+                            onBookClick = onBookTap,
+                            onBookLongClick = onBookLongPress,
+                            isSelected = { it.url in selectedBooks }
+                        )
+                        2 -> SeriesScreen(
+                            viewModel = seriesViewModel,
+                            onBookClick = onBookTap,
+                            onBookLongClick = onBookLongPress,
+                            onDownloadSeries = { books -> downloadBooks(books) },
+                            seriesDownloadProgress = batchDownloadProgress,
+                            isSelected = { it.url in selectedBooks }
+                        )
+                        else -> ShelvesScreen(viewModel = shelvesViewModel, onBookClick = onBookTap, onBookLongClick = onBookLongPress)
                     }
                 }
             }
@@ -590,12 +719,13 @@ fun MainTabsScreen(
                 isDownloaded = isDownloaded,
                 onDismiss = { contextMenuBook = null },
                 onGoToSeries = { goToSeries(book) },
-                onExportNotes = { exportNotes(book) },
+                onExportAnnotations = { exportAnnotations(book) },
                 onToggleShelf = { shelf -> shelvesViewModel.toggleBookInShelf(shelf.id, book) },
                 onCreateShelf = { shelvesViewModel.openCreateModal(addBookUrl = book.url) },
                 onRemoveFromContinueReading = { homeViewModel.dismissFromContinueReading(book) },
                 onDownloadBook = { downloadBook(book) },
-                onDeleteDownload = { app.bookDownloadRepository.delete(book.manifestUrl()) }
+                onDeleteDownload = { app.bookDownloadRepository.delete(book.manifestUrl()) },
+                onSelect = { selectedBooks = mapOf(book.url to book) }
             )
         }
 

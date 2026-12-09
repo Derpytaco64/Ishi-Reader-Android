@@ -58,6 +58,20 @@ internal fun Resource.injectHtml(
                     baseHref.resolve(Url("readium/scripts/readium-reflowable.js")!!)
                 )
             )
+
+            // CLAUDE-ADDED: ReadiumCSS-before.css only sets word-wrap:break-word on headers/links
+            // and CJK-language blocks, not on ordinary body text -- a long unbreakable token (a
+            // long word, URL, etc.) in a paragraph can overflow its paginated column into the next
+            // page instead of wrapping. Overriding here rather than editing the vendored CSS file.
+            injectables.add(
+                """
+                <style>
+                body, p, div, span, li, blockquote, td, th, figcaption {
+                    overflow-wrap: anywhere;
+                }
+                </style>
+            """
+            )
         }
 
         // Disable the text selection if the publication is protected.

@@ -75,6 +75,15 @@ class SeriesViewModel(private val libraryRepository: LibraryRepository) : ViewMo
     fun refresh() {
         _uiState.value = _uiState.value.copy(isLoading = true, error = null)
         viewModelScope.launch {
+            // CLAUDE-ADDED: Same local-first paint as HomeViewModel.refresh() -- show the cached
+            // series grid immediately rather than blocking on the server check, skipped only when
+            // there's genuinely nothing cached yet.
+            val cached = libraryRepository.cachedBooksSnapshot()
+            if (cached.isNotEmpty()) {
+                allBooks = cached
+                _uiState.value = _uiState.value.copy(isLoading = false, slots = visibleSlots())
+            }
+
             when (val result = libraryRepository.fetchBooks()) {
                 is ApiResult.Success -> {
                     allBooks = result.data
