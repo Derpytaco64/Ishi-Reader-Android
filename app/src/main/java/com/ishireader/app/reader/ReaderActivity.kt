@@ -349,11 +349,31 @@ class ReaderActivity : FragmentActivity() {
             scope = lifecycleScope,
             annotationsRepository = app.annotationsRepository,
             notesRepository = app.notesRepository,
-            chapterTitleFor = { locator ->
-                val pub = publication
-                pub?.chapterTitleFor(locator, toc = if (isComicState.value) comicTocState.value else pub.tableOfContents)
-            }
+            chapterTitleFor = ::chapterTitleFor
         )
+    }
+
+    /** Cached [ChapterTitleIndex] and the (publication, toc) pair it was built from. Compared by
+     *  identity, not equality: both operands are stable instances (Readium's tableOfContents is a
+     *  val on a data class, comicTocState holds one list until it's replaced wholesale), and a
+     *  deep list comparison would reintroduce per-call cost on the very path this exists to make
+     *  cheap. Rebuilt only when either side actually changes -- i.e. once per book, plus once more
+     *  for a comic when its synthesized TOC lands. */
+    private var chapterTitleIndex: ChapterTitleIndex? = null
+    private var chapterTitleIndexSource: Pair<Publication, List<Link>>? = null
+
+    /** The chapter/section title containing [locator] -- the single entry point for all four
+     *  callers (the overlay's chapter pill, the annotations panel, and AnnotationsController's own
+     *  row labelling), so none of them can accidentally rebuild the index. */
+    private fun chapterTitleFor(locator: Locator): String? {
+        val pub = publication ?: return null
+        val toc = if (isComicState.value) comicTocState.value else pub.tableOfContents
+        val source = chapterTitleIndexSource
+        if (source == null || source.first !== pub || source.second !== toc) {
+            chapterTitleIndex = ChapterTitleIndex(pub, toc)
+            chapterTitleIndexSource = pub to toc
+        }
+        return chapterTitleIndex?.titleFor(locator)
     }
 
     /** Plain mutableStateOf, same reasoning as readerSettingsState -- these are written from
@@ -959,8 +979,17 @@ class ReaderActivity : FragmentActivity() {
                 // useExactPageCount uses.
                 val dynamicPageCount = dynamicPageCountState.value.takeIf { settings.layout != ReaderLayout.SCROLLED }
                 val comicToc by comicTocState
-                val chapterTitle = currentLocator?.let { locator ->
-                    publication?.let { pub -> pub.chapterTitleFor(locator, toc = if (isComic) comicToc else pub.tableOfContents) }
+                // CLAUDE-ADDED: Keyed on the locator's *resource* href, not the locator itself: a
+                // chapter title can only change when the reader moves to a different resource, so
+                // turning pages within a chapter -- and, more importantly, every recomposition
+                // that isn't a page turn at all (the chrome inset animations below recompose per
+                // frame, and timerState ticks once a second while the overlay is open) -- reuses
+                // the resolved value instead of re-resolving it. Capturing currentLocator without
+                // keying on it is deliberate: the title depends only on the href that *is* keyed,
+                // so a locator that changed without changing href resolves identically.
+                val chapterHref = currentLocator?.href?.toString()
+                val chapterTitle = remember(chapterHref, comicToc, publication) {
+                    currentLocator?.let { chapterTitleFor(it) }
                 }
                 // While PageCountSweeper is (re-)measuring the book for the current settings, show
                 // a spinner in place of a page number rather than the old ratio-estimated guess
@@ -1481,9 +1510,7 @@ class ReaderActivity : FragmentActivity() {
                         onDeleteNote = annotationsController::deleteNote,
                         onDismiss = { annotationsSheetOpen = false },
                         isComic = isComic,
-                        chapterTitleFor = { locator ->
-                            publication?.chapterTitleFor(locator, toc = if (isComic) comicToc else publication?.tableOfContents.orEmpty())
-                        }
+                        chapterTitleFor = ::chapterTitleFor
                     )
                 }
 
