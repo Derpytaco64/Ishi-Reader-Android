@@ -38,11 +38,20 @@ class PageCountSweeper(
      *  to 1 page, so one stuck resource can't hang the whole sweep. Must be called from the main
      *  thread (fragment transactions require it). [onProgress] is called after each resource
      *  finishes (or times out) with (resources completed so far, total resources), so callers can
-     *  show a determinate progress indicator instead of an indeterminate one. */
+     *  show a determinate progress indicator instead of an indeterminate one.
+     *
+     *  [awaitIdle] is awaited before each resource is measured, letting the caller hold the sweep
+     *  off while the reader is being actively used. Measuring one resource means two real WebView
+     *  navigations plus an image-settle delay, all on the main thread, so on a long book the sweep
+     *  is minutes of render work contending with the foreground navigator -- which shows up as
+     *  page-turn jank for the whole sweep. Gating per resource (rather than cancelling and
+     *  restarting, which would throw away every count measured so far) keeps the contention to at
+     *  most the one resource already in flight when the reader is touched. */
     suspend fun sweep(
         fragmentManager: FragmentManager,
         containerId: Int,
         classLoader: ClassLoader,
+        awaitIdle: suspend () -> Unit = {},
         onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
     ): Map<String, Int> {
         val readingOrder = publication.readingOrder
@@ -103,6 +112,7 @@ class PageCountSweeper(
             val firstLink = readingOrder.first()
             val firstHref = firstLink.url()
             awaitingHref = firstHref.toString().substringBefore("#")
+            awaitIdle()
             var best = awaitPageCount {
                 fragmentManager.beginTransaction().add(containerId, fragment, SWEEP_FRAGMENT_TAG).commitNow()
             } ?: 0
@@ -136,6 +146,7 @@ class PageCountSweeper(
                     onProgress(processed, total)
                     continue
                 }
+                awaitIdle()
                 val href = link.url()
                 awaitingHref = href.toString().substringBefore("#")
                 val firstPass = awaitPageCount { fragment.go(locator, animated = false) } ?: 0

@@ -40,6 +40,27 @@ internal fun Resource.injectHtml(
         }
 
         var content = bytes.toString(mediaType.charset ?: Charsets.UTF_8).trim()
+
+        // CLAUDE-ADDED: EPUB resources are served with the media type the OPF manifest declares,
+        // which for almost every ebook is application/xhtml+xml -- so the WebView parses them with
+        // Chromium's XML parser, which halts at the first well-formedness error and renders only
+        // the content preceding it. A bare void element (`<br>` rather than `<br/>`) is valid HTML5
+        // but not valid XML, and converter-produced ebooks carry them constantly: the chapter
+        // simply stops mid-sentence at the offending tag, with no error shown. Self-closing them
+        // before the WebView ever sees the document fixes that class of truncation without giving
+        // up strict parsing for the well-formed majority (serving everything as text/html would
+        // switch all books to the HTML parser, which reads `<div/>` as an *unclosed* `<div>` and so
+        // risks breaking nesting in books that render correctly today). A conforming document has
+        // these already self-closed, so this is a no-op there rather than a rewrite.
+        content = VOID_ELEMENT_START_TAG.replace(content) { match ->
+            val attributes = match.groupValues[2]
+            if (attributes.trimEnd().endsWith("/")) {
+                match.value
+            } else {
+                "<${match.groupValues[1]}$attributes/>"
+            }
+        }
+
         val injectables = mutableListOf<String>()
 
         if (publication.metadata.presentation.layout == EpubLayout.FIXED) {
@@ -103,3 +124,12 @@ internal fun Resource.injectHtml(
 
 private fun script(src: Url): String =
     """<script type="text/javascript" src="$src"></script>"""
+
+/** The HTML void elements, which have no end tag and so must be written self-closed to be
+ *  well-formed XML. Group 1 is the tag name, group 2 its attribute text (empty for a bare tag);
+ *  `[^<>]*` keeps a match from running past the end of its own tag. */
+private val VOID_ELEMENT_START_TAG =
+    Regex(
+        "<(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)(\\s[^<>]*|)>",
+        RegexOption.IGNORE_CASE
+    )

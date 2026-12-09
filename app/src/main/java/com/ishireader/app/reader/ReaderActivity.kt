@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -215,6 +216,12 @@ class ReaderActivity : FragmentActivity() {
          *  never be reproduced (e.g. its underlying text no longer exists after some other change). */
         private const val POSITION_PIN_TIMEOUT_MS = 3000L
 
+        /** How long the reader has to go untouched before [PageCountSweeper] is allowed to measure
+         *  its next resource (see [awaitReaderIdle]). Long enough to clear a page turn's own
+         *  animation and reflow, short enough that normal reading -- where a page is on screen for
+         *  many seconds -- still leaves the sweep almost all of that time to make progress. */
+        private const val SWEEP_IDLE_THRESHOLD_MS = 2_000L
+
         /** Ceiling on the black scrim's opacity in [applyBrightness]'s "extra dim" zone (negative
          *  session brightness values) -- kept below 1.0 so text stays barely legible at the
          *  darkest setting instead of the screen going fully black, matching Moon+ Reader's own
@@ -322,6 +329,17 @@ class ReaderActivity : FragmentActivity() {
      *  was too late -- by the time it ran, the FragmentManager was already gone, crashing on the
      *  hidden sweep fragment's removal in PageCountSweeper's own finally block). */
     private var pageCountSweepJob: Job? = null
+
+    /** When the reader was last navigated (elapsed-realtime, so it isn't affected by wall-clock
+     *  changes) -- the signal [awaitReaderIdle] gates the page-count sweep on. Updated from the
+     *  foreground navigator's currentLocator, which covers every way the visible page actually
+     *  changes: tap/swipe page turns, TOC and scrub-bar jumps, and the initial load. The hidden
+     *  sweep fragment has its own separate currentLocator, so its navigations can't feed back in
+     *  here and starve the sweep it's gating. Seeded at construction rather than 0 so the sweep
+     *  also holds off through the book's own initial render, which it would otherwise race (the
+     *  sweep is kicked off from showNavigator, before the currentLocator collector below has
+     *  necessarily emitted anything to back it off with). */
+    private var lastReaderNavigationAtMs: Long = SystemClock.elapsedRealtime()
 
     private val readingTimerTracker: ReadingTimerTracker by lazy {
         ReadingTimerTracker(lifecycleScope, app.readingTimerRepository, app.completedReadsRepository)
@@ -764,6 +782,7 @@ class ReaderActivity : FragmentActivity() {
         navigatorFragment!!.currentLocator
             .onEach { locator ->
                 currentLocatorState.value = locator
+                lastReaderNavigationAtMs = SystemClock.elapsedRealtime()
                 savePosition(locator)
                 // Same real, layout-aware page/total fraction savePosition caches as "exact" --
                 // preferred over locator.locations.totalProgression for wpm sampling too, since
@@ -1651,7 +1670,12 @@ class ReaderActivity : FragmentActivity() {
             pageCountSweepJob = coroutineContext[Job]
             try {
                 val counts = PageCountSweeper(publication, settings.toEpubPreferences())
-                    .sweep(supportFragmentManager, R.id.reader_sweep_container, classLoader) { completed, total ->
+                    .sweep(
+                        supportFragmentManager,
+                        R.id.reader_sweep_container,
+                        classLoader,
+                        awaitIdle = { awaitReaderIdle() }
+                    ) { completed, total ->
                         tracker.reportSweepProgress(completed, total)
                     }
                 if (lastPageCountFingerprint != fingerprint) return@withLock
@@ -1660,6 +1684,20 @@ class ReaderActivity : FragmentActivity() {
             } finally {
                 pageCountSweepJob = null
             }
+        }
+    }
+
+    /** Suspends until the reader has gone [SWEEP_IDLE_THRESHOLD_MS] without a navigation, so
+     *  [PageCountSweeper] only measures while nothing is competing with it for the main thread
+     *  (see its [PageCountSweeper.sweep] doc comment for why that matters). Re-checks rather than
+     *  sleeping a fixed amount: each page turn pushes [lastReaderNavigationAtMs] forward, so a
+     *  reader turning pages steadily keeps the sweep held off until they actually settle. */
+    private suspend fun awaitReaderIdle() {
+        while (true) {
+            val idleFor = SystemClock.elapsedRealtime() - lastReaderNavigationAtMs
+            val remaining = SWEEP_IDLE_THRESHOLD_MS - idleFor
+            if (remaining <= 0) return
+            delay(remaining)
         }
     }
 
