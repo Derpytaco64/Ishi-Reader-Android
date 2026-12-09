@@ -39,8 +39,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -372,6 +375,32 @@ fun MainTabsScreen(
         }
     }
 
+    /** Multiselect's bulk "delete downloaded files" -- the same per-book delete the context menu's
+     *  single-book action uses, applied to every selected book that actually has a local copy
+     *  (ones that don't are skipped rather than counted, so the toast reports what was really
+     *  freed). Run on IO because each delete re-lists the books directory to find the file, which
+     *  shouldn't happen on the main thread once per book for a whole selection. Doesn't clear the
+     *  selection afterwards, same as bulk Download/Export -- the covers stay selected so a
+     *  mis-tapped delete can be followed straight by a re-download. */
+    fun deleteDownloadsForSelection(books: List<Book>) {
+        scope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                books.count { book ->
+                    val manifestUrl = book.manifestUrl()
+                    val wasDownloaded = app.bookDownloadRepository.isDownloaded(manifestUrl)
+                    if (wasDownloaded) app.bookDownloadRepository.delete(manifestUrl)
+                    wasDownloaded
+                }
+            }
+            val message = if (deleted == 0) {
+                "No downloaded files to delete"
+            } else {
+                "Deleted $deleted downloaded file(s)"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun downloadBook(book: Book) {
         scope.launch {
             when (val result = app.bookDownloadRepository.download(book.manifestUrl())) {
@@ -598,18 +627,28 @@ fun MainTabsScreen(
                             text = "${selectedBooks.size} selected",
                             style = MaterialTheme.typography.titleSmall
                         )
+                        // CLAUDE-ADDED: Icon buttons rather than labelled ones -- four text
+                        // actions plus the "N selected" count overflow the bar at phone width
+                        // (~360dp), and a selection action bar is the one place icon-only
+                        // actions are the established convention anyway.
                         Row {
-                            TextButton(
+                            IconButton(
                                 enabled = batchDownloadProgress == null,
                                 onClick = { downloadBooks(selectedBooks.values.toList()) }
                             ) {
-                                Text("Download")
+                                Icon(Icons.Filled.Download, contentDescription = "Download selected")
                             }
-                            TextButton(onClick = { exportAnnotationsForSelection(selectedBooks.values.toList()) }) {
-                                Text("Export")
+                            IconButton(
+                                enabled = batchDownloadProgress == null,
+                                onClick = { deleteDownloadsForSelection(selectedBooks.values.toList()) }
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete downloaded files")
                             }
-                            TextButton(onClick = { selectedBooks = emptyMap() }) {
-                                Text("Cancel")
+                            IconButton(onClick = { exportAnnotationsForSelection(selectedBooks.values.toList()) }) {
+                                Icon(Icons.Filled.UploadFile, contentDescription = "Export annotations")
+                            }
+                            IconButton(onClick = { selectedBooks = emptyMap() }) {
+                                Icon(Icons.Filled.Clear, contentDescription = "Cancel selection")
                             }
                         }
                     }
