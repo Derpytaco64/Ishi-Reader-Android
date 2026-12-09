@@ -326,6 +326,21 @@ public class EpubNavigatorFragment internal constructor(
             runBlocking { publication.positionsByReadingOrder() }
         }
 
+    /** CLAUDE-ADDED: memoized [positionsByResource]. That extension is declared as a `get()` with
+     *  no caching of its own, so every read re-runs `runBlocking { positions().groupBy { it.href } }`
+     *  on the main thread: `positions()` is `positionsByReadingOrder().flatten()`, and while the
+     *  positions service caches its own list, `flatten()` still allocates a fresh one every call,
+     *  which `groupBy` then walks to build a whole new map of per-resource lists. [emitCurrentLocation]
+     *  reads it to resolve one href and discards the rest, and it runs on every settled location
+     *  notification -- i.e. every page turn -- so the cost is paid per page turn and scales with the
+     *  size of the whole book, not with the resource being read: a 555-resource EPUB has ~3,600
+     *  positions, so each turn flattened ~3,600 locators and allocated ~560 lists to look up one
+     *  key. The underlying positions never change for a given publication, so computing this once
+     *  per navigator is equivalent -- just hoisted out of the hot path. */
+    private val cachedPositionsByResource: Map<Url, List<Locator>> by lazy {
+        publication.positionsByResource
+    }
+
     internal lateinit var positions: List<Locator>
 
     internal lateinit var resourcePager: R2ViewPager
@@ -1189,7 +1204,7 @@ public class EpubNavigatorFragment internal constructor(
                 "Expected EpubFxl or EpubReflowable page resources"
             )
         }
-        val positionLocator = publication.positionsByResource[link.url()]?.let { positions ->
+        val positionLocator = cachedPositionsByResource[link.url()]?.let { positions ->
             val index = ceil(progression * (positions.size - 1)).toInt()
             positions.getOrNull(index)
         }
