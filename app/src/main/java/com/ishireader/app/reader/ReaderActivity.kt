@@ -1352,52 +1352,40 @@ class ReaderActivity : FragmentActivity() {
                                         .padding(horizontal = 32.dp, vertical = 6.dp)
                                 ) {
                                     if (positionSlots != null) {
-                                        // Three equal-weight cells rather than three independently
-                                        // aligned Texts in this Box: weighted cells can't overlap
-                                        // when the facts are long and the screen is narrow, which
-                                        // three Modifier.align'd siblings silently would. The cost
-                                        // is that the centre cell is centred within the middle
-                                        // third, so it drifts slightly off true screen centre when
-                                        // the two side cells differ in width.
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            PositionSlotCell(
-                                                text = positionSlots.left,
-                                                textAlign = TextAlign.Start,
-                                                color = overlayBarTextColor,
-                                                modifier = Modifier.weight(1f)
+                                        // Three independently aligned siblings in this Box, so the
+                                        // centred fact sits on true screen centre rather than in
+                                        // the middle of a three-way split (which drifts off centre
+                                        // whenever the side facts differ in width). They're laid
+                                        // out without reference to each other, so a long enough
+                                        // pair would overlap -- which these facts, a few characters
+                                        // each inside a bar this wide, don't in practice.
+                                        PositionSlotText(
+                                            text = positionSlots.left,
+                                            color = overlayBarTextColor,
+                                            modifier = Modifier.align(Alignment.CenterStart)
+                                        )
+                                        // One spinner for the whole bar, in the middle, no matter
+                                        // which slots the page facts were assigned to -- it stands
+                                        // for the book-wide sweep, not for any one fact, and three
+                                        // of them would read as three problems.
+                                        if (pageCountLoading) {
+                                            SweepProgressIndicator(
+                                                loadingProgress = dynamicPageCount?.loadingProgress,
+                                                color = dimmedReaderTextColor,
+                                                modifier = Modifier.align(Alignment.Center)
                                             )
-                                            // One spinner for the whole bar, in the middle, no
-                                            // matter which cells the page facts were assigned to --
-                                            // it stands for the book-wide sweep, not for any one
-                                            // fact, and three of them would read as three problems.
-                                            if (pageCountLoading) {
-                                                Box(
-                                                    modifier = Modifier.weight(1f),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    SweepProgressIndicator(
-                                                        loadingProgress = dynamicPageCount?.loadingProgress,
-                                                        color = dimmedReaderTextColor
-                                                    )
-                                                }
-                                            } else {
-                                                PositionSlotCell(
-                                                    text = positionSlots.center,
-                                                    textAlign = TextAlign.Center,
-                                                    color = overlayBarTextColor,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                            PositionSlotCell(
-                                                text = positionSlots.right,
-                                                textAlign = TextAlign.End,
+                                        } else {
+                                            PositionSlotText(
+                                                text = positionSlots.center,
                                                 color = overlayBarTextColor,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier.align(Alignment.Center)
                                             )
                                         }
+                                        PositionSlotText(
+                                            text = positionSlots.right,
+                                            color = overlayBarTextColor,
+                                            modifier = Modifier.align(Alignment.CenterEnd)
+                                        )
                                     } else {
                                         val alignmentModifier = Modifier.align(
                                             when (settings.positionDisplayAlignment) {
@@ -2331,9 +2319,8 @@ private fun positionDisplayText(
     }
 }
 
-/** What [PositionDisplayMode.CUSTOM] puts in each of the footer bar's three cells -- any of which
- *  may be null, meaning that cell renders empty (it still takes its share of the width, so the
- *  centre cell stays centred regardless of what the sides hold). */
+/** What [PositionDisplayMode.CUSTOM] puts at each of the footer bar's three alignments -- any of
+ *  which may be null, meaning nothing is drawn there at all. */
 private data class PositionSlotTexts(
     val left: String? = null,
     val center: String? = null,
@@ -2360,8 +2347,9 @@ private data class PositionSlotTexts(
  *  can shift slightly when real counts land -- the same drift the library screen and book detail
  *  dial already show before a sweep finishes.
  *
- *  The chapter page is labelled ("Ch 4/12") while the book page isn't ("206 of 272"): with both
- *  visible in different cells, two bare "x of y" pairs give no clue which is which. */
+ *  The two page facts are formatted differently -- "4/12" for the chapter, "206 of 272" for the
+ *  book -- rather than both as bare "x of y" pairs, which in separate corners of the bar would
+ *  give no clue which is which. */
 private fun positionSlotTexts(
     settings: ReaderSettings,
     locator: Locator?,
@@ -2382,7 +2370,7 @@ private fun positionSlotTexts(
     val chapterPage = dynamicPageCount?.currentChapterPage
     val chapterTotal = dynamicPageCount?.currentChapterTotalPages
     val chapterPageText =
-        if (!suppressPageCounts && chapterPage != null && chapterTotal != null) "Ch $chapterPage/$chapterTotal" else null
+        if (!suppressPageCounts && chapterPage != null && chapterTotal != null) "$chapterPage/$chapterTotal" else null
 
     // Page facts first, percent last, so a slot holding a page and the percent reads the way
     // PAGE_PERCENT always has ("206 of 272 (67%)") rather than inverting it.
@@ -2418,25 +2406,24 @@ private fun positionSlotTexts(
 
 private const val PIECE_SEPARATOR = " · "
 
-/** One cell of [PositionDisplayMode.CUSTOM]'s three-cell footer bar. Renders an empty-but-sized
- *  cell for a null [text] so the cells either side keep their thirds of the width (in particular,
- *  so the centre one stays centred) instead of the row collapsing around whatever happens to be
- *  present. Single-line with ellipsis: a cell that can't fit its fact should lose the overflow
- *  rather than wrap the bar to a second line and shove the content off-centre vertically. */
+/** One of the three independently aligned facts in [PositionDisplayMode.CUSTOM]'s footer bar --
+ *  [modifier] carries the BoxScope alignment that places it. Draws nothing at all for a null
+ *  [text] rather than an empty placeholder: the three are aligned siblings in one Box, so an
+ *  absent fact just leaves its corner of the bar empty without moving where the others sit.
+ *  Single-line, since wrapping would push the bar to a second row and shove its neighbours
+ *  off-centre vertically. */
 @Composable
-private fun PositionSlotCell(
+private fun PositionSlotText(
     text: String?,
-    textAlign: TextAlign,
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    if (text.isNullOrEmpty()) return
     Text(
-        text = text.orEmpty(),
+        text = text,
         style = MaterialTheme.typography.labelLarge,
         color = color,
-        textAlign = textAlign,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
         modifier = modifier
     )
 }

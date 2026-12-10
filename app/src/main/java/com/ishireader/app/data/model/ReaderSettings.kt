@@ -164,7 +164,7 @@ data class ReaderSettings(
     val positionPercentSlot: PositionSlot = PositionSlot.CENTER,
     /** Where the book-wide page ("206 of 272") sits under [PositionDisplayMode.CUSTOM]. */
     val positionBookPageSlot: PositionSlot = PositionSlot.CENTER,
-    /** Where the within-chapter page ("Ch 4/12") sits under [PositionDisplayMode.CUSTOM]. */
+    /** Where the within-chapter page ("4/12") sits under [PositionDisplayMode.CUSTOM]. */
     val positionChapterPageSlot: PositionSlot = PositionSlot.RIGHT,
     /** How two facts sharing a slot under [PositionDisplayMode.CUSTOM] are joined: on, with a
      *  middot ("206 of 272 · 67%"); off, with the percent in parentheses the way
