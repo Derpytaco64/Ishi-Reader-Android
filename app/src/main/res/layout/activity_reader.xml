@@ -9,16 +9,50 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Hidden host for PageCountSweeper's off-screen navigator fragment: INVISIBLE (not GONE)
-         so it still lays out at the same size as reader_container above, which its exact page
+    <!-- Hidden host for PageCountSweeper's off-screen navigator fragments: INVISIBLE (not GONE)
+         so they still lay out at the same size as reader_container above, which their exact page
          counts depend on (see ReaderSettings.layoutFingerprint). Never intercepts touches: it sits
          behind reader_container/reader_compose_overlay in z-order and INVISIBLE views don't
-         receive touch events regardless. -->
-    <androidx.fragment.app.FragmentContainerView
+         receive touch events regardless.
+
+         The sweep runs several navigators in parallel over disjoint slices of the reading order
+         (see PageCountSweeper.sweep and ReaderActivity.sweepWorkerCount), so there is one slot per
+         possible worker rather than a single container. They are declared here, with real resource
+         ids, rather than generated at runtime with View.generateViewId(): a sweep fragment lives
+         in the Activity's own FragmentManager, so if the process is recreated while one is
+         attached, FragmentManager restores it into the container id it was added to, which a
+         generated id would not reproduce. Each slot is match_parent inside this host, so every
+         worker measures at the identical size (and inherits the host's padding, which
+         resolveExactPageCounts copies from reader_container). Empty slots cost nothing beyond a
+         childless measure pass. PageCountSweeper.MAX_WORKERS must not exceed the number of slots
+         declared here. -->
+    <FrameLayout
         android:id="@+id/reader_sweep_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="invisible" />
+        android:visibility="invisible">
+
+        <FrameLayout
+            android:id="@+id/reader_sweep_slot_1"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <FrameLayout
+            android:id="@+id/reader_sweep_slot_2"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <FrameLayout
+            android:id="@+id/reader_sweep_slot_3"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <FrameLayout
+            android:id="@+id/reader_sweep_slot_4"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+    </FrameLayout>
 
     <androidx.compose.ui.platform.ComposeView
         android:id="@+id/reader_compose_overlay"

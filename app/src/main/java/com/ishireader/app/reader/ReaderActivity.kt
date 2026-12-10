@@ -3,6 +3,7 @@
 package com.ishireader.app.reader
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -245,9 +246,52 @@ class ReaderActivity : FragmentActivity() {
     private lateinit var composeOverlay: ComposeView
     private lateinit var readerContainer: View
 
-    /** Hidden host for PageCountSweeper's off-screen navigator fragment -- see its own layout
-     *  file comment for why it must be INVISIBLE rather than GONE. */
+    /** Hidden host for PageCountSweeper's off-screen navigator fragments -- see its own layout
+     *  file comment for why it must be INVISIBLE rather than GONE. Padding is copied onto it from
+     *  [readerContainer] before each sweep (see [resolveExactPageCounts]) and inherited by every
+     *  slot inside it, so all workers measure at exactly the real navigator's content size. */
     private lateinit var readerSweepContainer: View
+
+    /** The sweep slots declared inside [readerSweepContainer], one per possible parallel worker --
+     *  see the layout file, and [sweepWorkerCount] for how many of them a given device actually
+     *  gets used. Real resource ids rather than generated ones so a sweep fragment can survive
+     *  process recreation; [PageCountSweeper.MAX_WORKERS] must not exceed this list's size. */
+    private val sweepContainerIds = listOf(
+        R.id.reader_sweep_slot_1,
+        R.id.reader_sweep_slot_2,
+        R.id.reader_sweep_slot_3,
+        R.id.reader_sweep_slot_4
+    )
+
+    /** How many resources [PageCountSweeper] measures in parallel on this device.
+     *
+     *  Each worker is a whole navigator: its own ViewPager holding the resource being measured
+     *  plus the off-screen neighbours Readium preloads around it, so the real cost of a worker is
+     *  roughly three live WebViews. That buys less than linear speedup -- every WebView in the
+     *  process shares one Blink main thread, so their layout work still serializes -- but a
+     *  measurement is mostly waiting (resource load, image decode, a visual-state callback,
+     *  Readium's own 100ms location-notification debounce), and that part does overlap.
+     *
+     *  Scaled by heap class rather than by CPU count alone, since what actually breaks on a small
+     *  device is memory, not throughput: a low-RAM device sweeps one resource at a time exactly as
+     *  before. Halved CPU count is the other bound -- there's no point running more measurement
+     *  threads than there are cores to also keep the foreground reader responsive. */
+    private val sweepWorkerCount: Int by lazy {
+        val activityManager = getSystemService(ActivityManager::class.java)
+        if (activityManager == null || activityManager.isLowRamDevice) return@lazy 1
+        val byMemory = when {
+            activityManager.memoryClass >= 512 -> 4
+            activityManager.memoryClass >= 256 -> 3
+            activityManager.memoryClass >= 128 -> 2
+            else -> 1
+        }
+        minOf(
+            PageCountSweeper.MAX_WORKERS,
+            sweepContainerIds.size,
+            byMemory,
+            maxOf(1, Runtime.getRuntime().availableProcessors() / 2)
+        )
+    }
 
     /** Plain (non-remember) Compose state so it can be mutated from outside the composition --
      *  see setUpSettingsOverlay/applyReaderSettings. Compose's snapshot system observes writes to
@@ -1649,10 +1693,10 @@ class ReaderActivity : FragmentActivity() {
         // text, so under paginated layout it always renders as exactly one page -- unlike EPUB,
         // there's no publisher CSS/font/margin combination that could ever split or merge it with
         // another resource. That makes PageCountSweeper's whole reason for existing (measuring
-        // Readium's real, settings-dependent reflow via a hidden WebView sweep, one resource at a
-        // time with an 8s timeout and a 400ms image-settle delay each) pure overhead here: the
-        // count is already known for free from publication.readingOrder.size, with no sweep, no
-        // cache lookup, and no dependency on font/margin/content-area fingerprinting at all.
+        // Readium's real, settings-dependent reflow by driving hidden WebViews through every
+        // resource in the book, seconds at a time) pure overhead here: the count is already known
+        // for free from publication.readingOrder.size, with no sweep, no cache lookup, and no
+        // dependency on font/margin/content-area fingerprinting at all.
         if (isComicState.value) {
             if (lastPageCountFingerprint == COMIC_FINGERPRINT) return
             lastPageCountFingerprint = COMIC_FINGERPRINT
@@ -1696,17 +1740,31 @@ class ReaderActivity : FragmentActivity() {
             )
             pageCountSweepJob = coroutineContext[Job]
             try {
+                // A sweep of a long book takes minutes, and leaving the book cancels it (see
+                // [pageCountSweepJob]) -- so pick up whatever an earlier attempt at this exact
+                // book+layout already measured instead of starting the book over. Nothing is
+                // *shown* from a partial (the total would be short by however much is unmeasured);
+                // it only seeds the sweep and the progress bar.
+                val resumeFrom = app.exactPageCountRepository.getPartial(cacheKey) ?: emptyMap()
                 val counts = PageCountSweeper(publication, settings.toEpubPreferences())
                     .sweep(
-                        supportFragmentManager,
-                        R.id.reader_sweep_container,
-                        classLoader,
-                        awaitIdle = { awaitReaderIdle() }
-                    ) { completed, total ->
-                        tracker.reportSweepProgress(completed, total)
-                    }
+                        fragmentManager = supportFragmentManager,
+                        containerIds = sweepContainerIds.take(sweepWorkerCount),
+                        classLoader = classLoader,
+                        previouslyMeasured = resumeFrom,
+                        awaitIdle = { awaitReaderIdle() },
+                        onProgress = { completed, total ->
+                            tracker.reportSweepProgress(completed, total)
+                        },
+                        onCheckpoint = { measured ->
+                            app.exactPageCountRepository.putPartial(cacheKey, measured)
+                        }
+                    )
                 if (lastPageCountFingerprint != fingerprint) return@withLock
                 app.exactPageCountRepository.put(cacheKey, counts)
+                // The resume checkpoint has served its purpose -- the same counts now live in the
+                // completed row, which [get] above finds without a sweep at all.
+                app.exactPageCountRepository.clearPartial(cacheKey)
                 tracker.applyExactCounts(counts)
             } finally {
                 pageCountSweepJob = null

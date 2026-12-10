@@ -13,6 +13,12 @@ interface ExactPageCountDao {
     @Upsert
     suspend fun upsert(entity: ExactPageCountEntity)
 
+    /** Drops one cached sweep -- used for the in-progress partial of a sweep that has just
+     *  finished (see ExactPageCountRepository.clearPartial), whose completed result now lives
+     *  under its own key and makes the partial both redundant and misleading to resume from. */
+    @Query("DELETE FROM exact_page_counts WHERE cacheKey = :cacheKey")
+    suspend fun delete(cacheKey: String)
+
     /** Drops every cached sweep for one book (all layout fingerprints, not just the current one --
      *  see ExactPageCountRepository.deleteForBook), so the next [resolveExactPageCounts] call is
      *  forced to re-sweep instead of replaying whatever's cached, e.g. after a resource fell back
