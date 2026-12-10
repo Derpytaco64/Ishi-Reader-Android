@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.ishireader.app.data.model.ComicReadingDirection
 import com.ishireader.app.data.model.PositionDisplayAlignment
 import com.ishireader.app.data.model.PositionDisplayMode
+import com.ishireader.app.data.model.PositionSlot
 import com.ishireader.app.data.model.ReaderFontFamily
 import com.ishireader.app.data.model.ReaderLayout
 import com.ishireader.app.data.model.ReaderLineHeight
@@ -250,12 +251,60 @@ fun ReaderSettingsSheet(
             }
             SegmentedOptionRow(
                 label = "Position Indicator",
-                options = PositionDisplayMode.entries,
+                options = PositionDisplayMode.entries.filter {
+                    // Custom is reflowable-only: a comic's chapter page is always "1 of 1" and its
+                    // footer is a centred pill with no left/right slots to place anything in (see
+                    // PositionDisplayMode.forComicRendering, which renders it as Page + Percent if
+                    // one is somehow persisted for a comic anyway).
+                    !isComic || it != PositionDisplayMode.CUSTOM
+                },
                 selected = settings.positionDisplayMode,
                 optionLabel = { it.label() },
                 onSelect = { onSettingsChange(settings.copy(positionDisplayMode = it)) }
             )
-            if (settings.positionDisplayMode != PositionDisplayMode.NONE) {
+            if (settings.positionDisplayMode == PositionDisplayMode.CUSTOM && !isComic) {
+                // Per-fact placement replaces the single alignment below: each of the three facts
+                // gets its own slot, several can share one, and any can be switched off.
+                SegmentedOptionRow(
+                    label = "Percent",
+                    options = PositionSlot.entries,
+                    selected = settings.positionPercentSlot,
+                    optionLabel = { it.label() },
+                    onSelect = { onSettingsChange(settings.copy(positionPercentSlot = it)) }
+                )
+                SegmentedOptionRow(
+                    label = "Book Page",
+                    options = PositionSlot.entries,
+                    selected = settings.positionBookPageSlot,
+                    optionLabel = { it.label() },
+                    onSelect = { onSettingsChange(settings.copy(positionBookPageSlot = it)) }
+                )
+                SegmentedOptionRow(
+                    label = "Chapter Page",
+                    options = PositionSlot.entries,
+                    selected = settings.positionChapterPageSlot,
+                    optionLabel = { it.label() },
+                    onSelect = { onSettingsChange(settings.copy(positionChapterPageSlot = it)) }
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Separate with a middot")
+                        Text(
+                            "How two facts sharing a slot are joined: on, \"206 of 272 · 67%\"; " +
+                                "off, \"206 of 272 (67%)\"",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.positionSlotsUseMiddot,
+                        onCheckedChange = { onSettingsChange(settings.copy(positionSlotsUseMiddot = it)) }
+                    )
+                }
+            } else if (settings.positionDisplayMode != PositionDisplayMode.NONE) {
                 SegmentedOptionRow(
                     label = "Position Alignment",
                     options = PositionDisplayAlignment.entries,
@@ -575,6 +624,14 @@ private fun PositionDisplayMode.label(): String = when (this) {
     PositionDisplayMode.PERCENT -> "Percent"
     PositionDisplayMode.PAGE_PERCENT -> "Page + Percent"
     PositionDisplayMode.CHAPTER_PAGE_PERCENT -> "Chapter Page + Percent"
+    PositionDisplayMode.CUSTOM -> "Custom"
+}
+
+private fun PositionSlot.label(): String = when (this) {
+    PositionSlot.OFF -> "Off"
+    PositionSlot.LEFT -> "Left"
+    PositionSlot.CENTER -> "Center"
+    PositionSlot.RIGHT -> "Right"
 }
 
 private fun PositionDisplayAlignment.label(): String = when (this) {

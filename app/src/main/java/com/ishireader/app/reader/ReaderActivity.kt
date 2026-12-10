@@ -96,6 +96,7 @@ import com.ishireader.app.IshiReaderApp
 import com.ishireader.app.R
 import com.ishireader.app.data.model.PositionDisplayAlignment
 import com.ishireader.app.data.model.PositionDisplayMode
+import com.ishireader.app.data.model.PositionSlot
 import com.ishireader.app.data.model.ReaderLayout
 import com.ishireader.app.data.model.ReaderSettings
 import com.ishireader.app.data.model.effectiveBackgroundHex
@@ -1040,14 +1041,33 @@ class ReaderActivity : FragmentActivity() {
                 // (see DynamicPageCountTracker's doc comment for why that was removed) or silently
                 // falling back to the coarse position -- there's no meaningful number to show yet.
                 // Percent-only mode doesn't need a page count at all, so it's unaffected.
+                //
+                // CUSTOM is the one mode that keeps rendering *something* mid-sweep: its percent
+                // cell doesn't depend on a page count, so only the two page cells blank out (see
+                // positionSlotTexts' suppressPageCounts), and the spinner takes the centre cell.
+                val positionMode = settings.positionDisplayMode.forComicRendering(isComic)
                 val pageCountLoading = dynamicPageCount?.isLoading == true && currentLocator != null &&
-                    (settings.positionDisplayMode == PositionDisplayMode.PAGE ||
-                        settings.positionDisplayMode == PositionDisplayMode.PAGE_PERCENT ||
-                        settings.positionDisplayMode == PositionDisplayMode.CHAPTER_PAGE_PERCENT)
+                    (positionMode == PositionDisplayMode.PAGE ||
+                        positionMode == PositionDisplayMode.PAGE_PERCENT ||
+                        positionMode == PositionDisplayMode.CHAPTER_PAGE_PERCENT ||
+                        (positionMode == PositionDisplayMode.CUSTOM &&
+                            (settings.positionBookPageSlot != PositionSlot.OFF ||
+                                settings.positionChapterPageSlot != PositionSlot.OFF)))
                 val positionText = if (pageCountLoading) {
                     null
                 } else {
-                    positionDisplayText(settings.positionDisplayMode, currentLocator, totalPositions, dynamicPageCount)
+                    positionDisplayText(positionMode, currentLocator, totalPositions, dynamicPageCount)
+                }
+                val positionSlots = if (positionMode == PositionDisplayMode.CUSTOM) {
+                    positionSlotTexts(
+                        settings = settings,
+                        locator = currentLocator,
+                        totalPositions = totalPositions,
+                        dynamicPageCount = dynamicPageCount,
+                        suppressPageCounts = pageCountLoading
+                    )
+                } else {
+                    null
                 }
 
                 // The chapter title/position overlays sit directly against the page, so they
@@ -1275,7 +1295,7 @@ class ReaderActivity : FragmentActivity() {
                     // stacking/inset reasoning as the top Column above.
                     Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         AnimatedVisibility(
-                            visible = positionText != null || pageCountLoading,
+                            visible = positionText != null || positionSlots?.isEmpty == false || pageCountLoading,
                             enter = fadeIn(),
                             exit = fadeOut(),
                             modifier = Modifier.fillMaxWidth()
@@ -1303,23 +1323,10 @@ class ReaderActivity : FragmentActivity() {
                                             .padding(horizontal = 14.dp, vertical = 8.dp)
                                     ) {
                                         if (pageCountLoading) {
-                                            val loadingProgress = dynamicPageCount?.loadingProgress
-                                            if (loadingProgress != null) {
-                                                CircularProgressIndicator(
-                                                    progress = { loadingProgress },
-                                                    color = dimmedReaderTextColor,
-                                                    trackColor = Color.Transparent,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            } else {
-                                                CircularProgressIndicator(
-                                                    color = dimmedReaderTextColor,
-                                                    trackColor = Color.Transparent,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                            SweepProgressIndicator(
+                                                loadingProgress = dynamicPageCount?.loadingProgress,
+                                                color = dimmedReaderTextColor
+                                            )
                                         } else {
                                             Text(
                                                 text = positionText.orEmpty(),
@@ -1344,43 +1351,75 @@ class ReaderActivity : FragmentActivity() {
                                         // instead of being cut off by it.
                                         .padding(horizontal = 32.dp, vertical = 6.dp)
                                 ) {
-                                    val alignmentModifier = Modifier.align(
-                                        when (settings.positionDisplayAlignment) {
-                                            PositionDisplayAlignment.LEFT -> Alignment.CenterStart
-                                            PositionDisplayAlignment.CENTER -> Alignment.Center
-                                            PositionDisplayAlignment.RIGHT -> Alignment.CenterEnd
-                                        }
-                                    )
-                                    if (pageCountLoading) {
-                                        val loadingProgress = dynamicPageCount?.loadingProgress
-                                        if (loadingProgress != null) {
-                                            // trackColor transparent so the unfilled remainder of the
-                                            // ring is blank as it fills, rather than a dim track arc
-                                            // sitting opposite the progress arc.
-                                            CircularProgressIndicator(
-                                                progress = { loadingProgress },
-                                                color = dimmedReaderTextColor,
-                                                trackColor = Color.Transparent,
-                                                strokeWidth = 2.dp,
-                                                modifier = alignmentModifier.size(16.dp)
+                                    if (positionSlots != null) {
+                                        // Three equal-weight cells rather than three independently
+                                        // aligned Texts in this Box: weighted cells can't overlap
+                                        // when the facts are long and the screen is narrow, which
+                                        // three Modifier.align'd siblings silently would. The cost
+                                        // is that the centre cell is centred within the middle
+                                        // third, so it drifts slightly off true screen centre when
+                                        // the two side cells differ in width.
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PositionSlotCell(
+                                                text = positionSlots.left,
+                                                textAlign = TextAlign.Start,
+                                                color = overlayBarTextColor,
+                                                modifier = Modifier.weight(1f)
                                             )
-                                        } else {
-                                            // No progress yet (still checking the cache before a sweep
-                                            // even starts) -- indeterminate until the first report.
-                                            CircularProgressIndicator(
-                                                color = dimmedReaderTextColor,
-                                                trackColor = Color.Transparent,
-                                                strokeWidth = 2.dp,
-                                                modifier = alignmentModifier.size(16.dp)
+                                            // One spinner for the whole bar, in the middle, no
+                                            // matter which cells the page facts were assigned to --
+                                            // it stands for the book-wide sweep, not for any one
+                                            // fact, and three of them would read as three problems.
+                                            if (pageCountLoading) {
+                                                Box(
+                                                    modifier = Modifier.weight(1f),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    SweepProgressIndicator(
+                                                        loadingProgress = dynamicPageCount?.loadingProgress,
+                                                        color = dimmedReaderTextColor
+                                                    )
+                                                }
+                                            } else {
+                                                PositionSlotCell(
+                                                    text = positionSlots.center,
+                                                    textAlign = TextAlign.Center,
+                                                    color = overlayBarTextColor,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            PositionSlotCell(
+                                                text = positionSlots.right,
+                                                textAlign = TextAlign.End,
+                                                color = overlayBarTextColor,
+                                                modifier = Modifier.weight(1f)
                                             )
                                         }
                                     } else {
-                                        Text(
-                                            text = positionText.orEmpty(),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = overlayBarTextColor,
-                                            modifier = alignmentModifier
+                                        val alignmentModifier = Modifier.align(
+                                            when (settings.positionDisplayAlignment) {
+                                                PositionDisplayAlignment.LEFT -> Alignment.CenterStart
+                                                PositionDisplayAlignment.CENTER -> Alignment.Center
+                                                PositionDisplayAlignment.RIGHT -> Alignment.CenterEnd
+                                            }
                                         )
+                                        if (pageCountLoading) {
+                                            SweepProgressIndicator(
+                                                loadingProgress = dynamicPageCount?.loadingProgress,
+                                                color = dimmedReaderTextColor,
+                                                modifier = alignmentModifier
+                                            )
+                                        } else {
+                                            Text(
+                                                text = positionText.orEmpty(),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = overlayBarTextColor,
+                                                modifier = alignmentModifier
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2285,6 +2324,149 @@ private fun positionDisplayText(
                 else -> null
             }
         }
+        // Not a single string at all -- see [positionSlotTexts], which the footer uses instead for
+        // this mode. Null here rather than a throw so the footer can keep calling this
+        // unconditionally and simply get nothing for the one mode it doesn't drive from the result.
+        PositionDisplayMode.CUSTOM -> null
+    }
+}
+
+/** What [PositionDisplayMode.CUSTOM] puts in each of the footer bar's three cells -- any of which
+ *  may be null, meaning that cell renders empty (it still takes its share of the width, so the
+ *  centre cell stays centred regardless of what the sides hold). */
+private data class PositionSlotTexts(
+    val left: String? = null,
+    val center: String? = null,
+    val right: String? = null
+) {
+    val isEmpty: Boolean get() = left == null && center == null && right == null
+}
+
+/** Distributes the footer's three facts into [PositionSlotTexts] per the user's per-fact slot
+ *  settings, for [PositionDisplayMode.CUSTOM].
+ *
+ *  Unlike [positionDisplayText]'s other modes, the percent here is *always* derived from the same
+ *  page/total fraction the page numbers are -- even when the book-page slot is off and nothing is
+ *  on screen to contradict it -- at user request, so that toggling a slot on or off never shifts
+ *  the percentage itself. (The preset modes keep their existing split: `totalProgression` for
+ *  percent-only and for CHAPTER_PAGE_PERCENT, page-based for PAGE_PERCENT. See
+ *  [positionDisplayText]'s own doc comment for why a percent shown beside a page number has to
+ *  agree with it.)
+ *
+ *  [suppressPageCounts] blanks the two page facts without touching the percent -- for while
+ *  PageCountSweeper is still measuring the book, when the only page number available is the coarse
+ *  positions()-derived one [pageFraction] falls back to. The percent keeps showing through the
+ *  sweep (it has a meaningful coarse value, and the alternative is an otherwise-empty bar), so it
+ *  can shift slightly when real counts land -- the same drift the library screen and book detail
+ *  dial already show before a sweep finishes.
+ *
+ *  The chapter page is labelled ("Ch 4/12") while the book page isn't ("206 of 272"): with both
+ *  visible in different cells, two bare "x of y" pairs give no clue which is which. */
+private fun positionSlotTexts(
+    settings: ReaderSettings,
+    locator: Locator?,
+    totalPositions: Int?,
+    dynamicPageCount: DynamicPageCountState?,
+    suppressPageCounts: Boolean
+): PositionSlotTexts {
+    if (locator == null) return PositionSlotTexts()
+
+    val percentText = (pageFraction(locator, totalPositions, dynamicPageCount)
+        ?: locator.locations.totalProgression)
+        ?.let { formatPercent(it) }
+
+    val page = dynamicPageCount?.currentPage ?: locator.locations.position
+    val total = dynamicPageCount?.totalPages ?: totalPositions
+    val bookPageText = if (!suppressPageCounts && page != null && total != null) "$page of $total" else null
+
+    val chapterPage = dynamicPageCount?.currentChapterPage
+    val chapterTotal = dynamicPageCount?.currentChapterTotalPages
+    val chapterPageText =
+        if (!suppressPageCounts && chapterPage != null && chapterTotal != null) "Ch $chapterPage/$chapterTotal" else null
+
+    // Page facts first, percent last, so a slot holding a page and the percent reads the way
+    // PAGE_PERCENT always has ("206 of 272 (67%)") rather than inverting it.
+    val pieces = listOf(
+        settings.positionBookPageSlot to bookPageText,
+        settings.positionChapterPageSlot to chapterPageText
+    )
+
+    // Only ever called for the three real cells: a fact whose slot is OFF matches none of them
+    // and so is simply never placed.
+    fun textFor(slot: PositionSlot): String? {
+        val pageParts = pieces.filter { (pieceSlot, text) -> pieceSlot == slot && text != null }
+            .mapNotNull { it.second }
+        val percent = percentText?.takeIf { settings.positionPercentSlot == slot }
+        val joinedPages = pageParts.joinToString(PIECE_SEPARATOR)
+        return when {
+            percent == null -> joinedPages.takeIf { it.isNotEmpty() }
+            joinedPages.isEmpty() -> percent
+            // Parentheses are the percent's alone: they read as "and here's that in percent",
+            // which is nonsense wrapped around a page number, so joining two page facts always
+            // uses the separator regardless of the toggle.
+            settings.positionSlotsUseMiddot -> joinedPages + PIECE_SEPARATOR + percent
+            else -> "$joinedPages ($percent)"
+        }
+    }
+
+    return PositionSlotTexts(
+        left = textFor(PositionSlot.LEFT),
+        center = textFor(PositionSlot.CENTER),
+        right = textFor(PositionSlot.RIGHT)
+    )
+}
+
+private const val PIECE_SEPARATOR = " · "
+
+/** One cell of [PositionDisplayMode.CUSTOM]'s three-cell footer bar. Renders an empty-but-sized
+ *  cell for a null [text] so the cells either side keep their thirds of the width (in particular,
+ *  so the centre one stays centred) instead of the row collapsing around whatever happens to be
+ *  present. Single-line with ellipsis: a cell that can't fit its fact should lose the overflow
+ *  rather than wrap the bar to a second line and shove the content off-centre vertically. */
+@Composable
+private fun PositionSlotCell(
+    text: String?,
+    textAlign: TextAlign,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text.orEmpty(),
+        style = MaterialTheme.typography.labelLarge,
+        color = color,
+        textAlign = textAlign,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+/** The footer's stand-in for a page number while PageCountSweeper is still measuring the book --
+ *  determinate once the sweep has reported its first progress, indeterminate until then (the cache
+ *  check that precedes a sweep has nothing to report yet). [trackColor] is transparent in both
+ *  cases so the unfilled remainder of the ring stays blank as it fills, rather than showing a dim
+ *  track arc sitting opposite the progress arc. */
+@Composable
+private fun SweepProgressIndicator(
+    loadingProgress: Float?,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    if (loadingProgress != null) {
+        CircularProgressIndicator(
+            progress = { loadingProgress },
+            color = color,
+            trackColor = Color.Transparent,
+            strokeWidth = 2.dp,
+            modifier = modifier.size(16.dp)
+        )
+    } else {
+        CircularProgressIndicator(
+            color = color,
+            trackColor = Color.Transparent,
+            strokeWidth = 2.dp,
+            modifier = modifier.size(16.dp)
+        )
     }
 }
 

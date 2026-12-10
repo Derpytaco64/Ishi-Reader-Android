@@ -63,9 +63,23 @@ enum class ComicReadingDirection { LTR, RTL }
  *  one-decimal format used everywhere else in the app. [CHAPTER_PAGE_PERCENT] shows the current
  *  page within just the current chapter instead of the whole book, alongside the book-wide
  *  percent, e.g. "12 of 34 (67%)" where 12/34 is chapter-relative and 67% is the whole book. */
-enum class PositionDisplayMode { NONE, PAGE, PERCENT, PAGE_PERCENT, CHAPTER_PAGE_PERCENT }
+/** Which of the footer position indicator's facts to show, and in which pre-arranged combination.
+ *  Every entry but [CUSTOM] renders as a single string placed by [PositionDisplayAlignment];
+ *  [CUSTOM] instead places each fact independently via [ReaderSettings.positionPercentSlot],
+ *  [ReaderSettings.positionBookPageSlot] and [ReaderSettings.positionChapterPageSlot], which lets
+ *  e.g. the book page sit centred while the chapter page sits hard right. New entries must be
+ *  *appended*: this enum is persisted by name inside ReaderSettings' JSON blob (see
+ *  ReaderPreferencesStore), so reordering is harmless but renaming silently resets the setting. */
+enum class PositionDisplayMode { NONE, PAGE, PERCENT, PAGE_PERCENT, CHAPTER_PAGE_PERCENT, CUSTOM }
 
 enum class PositionDisplayAlignment { LEFT, CENTER, RIGHT }
+
+/** Where one fact sits within the footer bar under [PositionDisplayMode.CUSTOM] -- the per-fact
+ *  counterpart to [PositionDisplayAlignment], with an extra "don't show this one at all" state so
+ *  each fact can be turned off independently rather than only in the combinations
+ *  [PositionDisplayMode]'s other entries offer. Several facts can share a slot; see
+ *  ReaderActivity.positionSlotTexts for how they're joined. */
+enum class PositionSlot { OFF, LEFT, CENTER, RIGHT }
 
 /**
  * In-book reading preferences (font/spacing/theme/layout) -- distinct from [AppSettings], which
@@ -143,6 +157,20 @@ data class ReaderSettings(
     val showChapterTitle: Boolean = false,
     val positionDisplayMode: PositionDisplayMode = PositionDisplayMode.NONE,
     val positionDisplayAlignment: PositionDisplayAlignment = PositionDisplayAlignment.CENTER,
+    /** Where the book-wide progress percent sits under [PositionDisplayMode.CUSTOM]; ignored by
+     *  every other mode. Defaults put the percent alongside the book page in the centre and the
+     *  chapter page off to the right -- the arrangement CUSTOM was added for -- so picking the
+     *  mode is useful before touching any of the three. */
+    val positionPercentSlot: PositionSlot = PositionSlot.CENTER,
+    /** Where the book-wide page ("206 of 272") sits under [PositionDisplayMode.CUSTOM]. */
+    val positionBookPageSlot: PositionSlot = PositionSlot.CENTER,
+    /** Where the within-chapter page ("Ch 4/12") sits under [PositionDisplayMode.CUSTOM]. */
+    val positionChapterPageSlot: PositionSlot = PositionSlot.RIGHT,
+    /** How two facts sharing a slot under [PositionDisplayMode.CUSTOM] are joined: on, with a
+     *  middot ("206 of 272 · 67%"); off, with the percent in parentheses the way
+     *  [PositionDisplayMode.PAGE_PERCENT] has always shown it ("206 of 272 (67%)"). Only ever
+     *  consulted when a slot actually holds more than one fact. */
+    val positionSlotsUseMiddot: Boolean = false,
     /** When on, hardware volume-down/volume-up turn pages forward/backward instead of adjusting
      *  the device's media volume -- handled entirely in ReaderActivity's dispatchKeyEvent, not a
      *  Readium/EpubPreferences concept. */
@@ -188,6 +216,17 @@ fun ReaderSettings.forComicRendering(isComic: Boolean): ReaderSettings {
     val themed = if (theme == ReaderTheme.LIGHT || theme == ReaderTheme.DARK) this else copy(theme = ReaderTheme.DARK)
     return if (themed.verticalMargin == 0.0) themed else themed.copy(verticalMargin = 0.0)
 }
+
+/** A comic's resources are one bitmap page each, so its "chapter page" is always "1 of 1" and
+ *  [PositionDisplayMode.CUSTOM]'s whole point -- placing three facts independently -- collapses to
+ *  two, one of which is noise. The comic footer is also a centred pill rather than a full-width
+ *  bar (see ReaderActivity's position overlay), with nowhere for a left/right slot to sit. So a
+ *  comic renders CUSTOM as [PositionDisplayMode.PAGE_PERCENT] instead. The settings sheet doesn't
+ *  offer CUSTOM for comics at all; this only covers a mode persisted from the EPUB side leaking
+ *  across, and (like [ReaderSettings.forComicRendering]) changes what's rendered without touching
+ *  what's stored. */
+fun PositionDisplayMode.forComicRendering(isComic: Boolean): PositionDisplayMode =
+    if (isComic && this == PositionDisplayMode.CUSTOM) PositionDisplayMode.PAGE_PERCENT else this
 
 /** [isComic] gates [comicReadingDirection] -- only ever consulted for a comic; a plain EPUB always
  *  submits a null readingProgression so Readium/the publication's own metadata decides (a comic
