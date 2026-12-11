@@ -17,14 +17,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -38,15 +37,6 @@ private const val KEY_COVER_SIZE = "coverSize"
 private const val KEY_SHELF_ORDER = "shelfOrder"
 private const val KEY_SHELF_VISIBILITY = "shelfVisibility"
 private const val KEY_ANILIST_LINKS = "anilistLinks"
-
-@Serializable
-private data class SettingsFields(
-    val theme: String? = null,
-    val accentColor: String? = null,
-    val coverSize: String? = null,
-    val shelfOrder: List<String>? = null,
-    val shelfVisibility: Map<String, Boolean>? = null
-)
 
 /**
  * Handles the library-prefs fields the Home screen's Continue Reading shelf, the Shelves tab, and
@@ -111,25 +101,43 @@ class LibraryPrefsRepository(
         patchPrefs(JsonObject(mapOf(KEY_CUSTOM_SHELVES to element)))
     }
 
-    /** Decodes straight from the top-level prefs object (ignoreUnknownKeys skips customShelves/
-     *  continueReadingDismissed/anything else living in the same blob) rather than pulling each
-     *  key out individually -- there's no nested shape to unwrap here, unlike customShelves. */
+    /** Pulls each key out on its own, deliberately *not* decoding the top-level prefs object
+     *  through one struct: this is a freeform blob the website writes to as well, and a single
+     *  struct decode fails as a unit -- one key holding a type this client doesn't expect takes
+     *  every other setting down with it. That has already happened: the site's cover-size slider
+     *  used to save `coverSize` as a px *number* rather than one of CoverSize's keys, and since
+     *  this decoder isn't lenient, a numeric coverSize threw and silently reset the account's
+     *  theme, accent color and shelf order/visibility to defaults on every launch -- which the
+     *  next settings change then PATCHed back up, overwriting the real values server-side. The
+     *  site keeps that value in localStorage now, but the server shallow-merges every PATCH, so
+     *  the stale numeric key is still sitting in the blob of any account that touched the old
+     *  slider. Per key, an unreadable value only costs its own setting. */
     suspend fun getSettings(): AppSettings = withContext(Dispatchers.IO) {
-        val fields = runCatching { json.decodeFromJsonElement<SettingsFields>(fetchPrefsBlob()) }
-            .getOrDefault(SettingsFields())
+        val prefs = fetchPrefsBlob()
         AppSettings(
-            theme = ThemeMode.fromKey(fields.theme),
-            accentColor = fields.accentColor,
-            coverSize = CoverSize.fromKey(fields.coverSize),
-            shelfOrder = fields.shelfOrder?.mapNotNull { HomeShelfId.fromKey(it) }
+            theme = ThemeMode.fromKey(prefs.stringOrNull(KEY_THEME)),
+            accentColor = prefs.stringOrNull(KEY_ACCENT_COLOR),
+            coverSize = CoverSize.fromKey(prefs.stringOrNull(KEY_COVER_SIZE)),
+            shelfOrder = prefs.decodeOrNull(KEY_SHELF_ORDER, ListSerializer(String.serializer()))
+                ?.mapNotNull { HomeShelfId.fromKey(it) }
                 ?.let { ordered -> ordered + (HomeShelfId.Default - ordered.toSet()) }
                 ?: HomeShelfId.Default,
-            shelfVisibility = fields.shelfVisibility
+            shelfVisibility = prefs
+                .decodeOrNull(KEY_SHELF_VISIBILITY, MapSerializer(String.serializer(), Boolean.serializer()))
                 ?.mapNotNull { (key, visible) -> HomeShelfId.fromKey(key)?.let { it to visible } }
                 ?.toMap()
                 ?: emptyMap()
         )
     }
+
+    /** Null for a key that's missing, JSON null, or holding something other than a string (a
+     *  number, an object) -- every caller here already has a default for that. */
+    private fun JsonObject.stringOrNull(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    /** [stringOrNull]'s tolerance for the keys that need a real deserializer to read. */
+    private fun <T> JsonObject.decodeOrNull(key: String, serializer: KSerializer<T>): T? =
+        this[key]?.let { runCatching { json.decodeFromJsonElement(serializer, it) }.getOrNull() }
 
     /** Keyed by a normalized series name (or a standalone book's own identity key when it has no
      *  series) -- see AniListLink's own doc comment. */
